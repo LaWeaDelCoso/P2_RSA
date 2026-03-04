@@ -59,20 +59,31 @@ public class RSA{
 
         byte[] fileBytes = Files.readAllBytes(new File(inputFile).toPath());
 
-        BigInteger m = new BigInteger(1, fileBytes);
-
-        if(m.compareTo(n) >= 0){
-            throw new Exception("El archivo es demasiado grande para esta clave RSA.");
-        }
-
-        BigInteger c = m.modPow(e, n);
-
-        byte[] cipherBytes = c.toByteArray();
+        int blockSize = (n.bitLength()/8)-1;
+        int cipherBlockSize = (n.bitLength()+7)/8;
 
         String extension = inputFile.substring(inputFile.lastIndexOf("."));
         String baseName = inputFile.substring(0, inputFile.lastIndexOf("."));
 
-        Files.write(new File(baseName + "_enc" + extension).toPath(), cipherBytes);
+        FileOutputStream fos = new FileOutputStream(baseName + "_enc" + extension);
+
+        // Guardar tamaño original del archivo (8 bytes)
+        fos.write(BigInteger.valueOf(fileBytes.length).toByteArray());
+
+        for (int i = 0; i < fileBytes.length; i += blockSize) {
+
+            int end = Math.min(i + blockSize, fileBytes.length);
+            byte[] block = new byte[end - i];
+            System.arraycopy(fileBytes, i, block, 0, block.length);
+
+            BigInteger m = new BigInteger(1, block);
+            BigInteger c = m.modPow(e, n);
+
+            byte[] cipherBlock = toFixedSize(c.toByteArray(), cipherBlockSize);
+            fos.write(cipherBlock);
+        }
+
+        fos.close();
 
         System.out.println("Archivo cifrado correctamente.");
     }
@@ -83,87 +94,57 @@ public class RSA{
         BigInteger d = key[0];
         BigInteger n = key[1];
 
-        byte[] cipherBytes = Files.readAllBytes(new File(encryptedFile).toPath());
+        byte[] encryptedData = Files.readAllBytes(new File(encryptedFile).toPath());
 
-        BigInteger c = new BigInteger(1, cipherBytes);
+        int cipherBlockSize = (n.bitLength() + 7) / 8;
 
-        BigInteger m = c.modPow(d, n);
+        ByteArrayInputStream bis = new ByteArrayInputStream(encryptedData);
 
-        byte[] plainBytes = m.toByteArray();
+        // Leer tamaño original
+        byte[] sizeBytes = new byte[8];
+        bis.read(sizeBytes);
+        int originalSize = new BigInteger(sizeBytes).intValue();
 
-        // Remover byte de signo si aparece
-        if(plainBytes[0] == 0){
-            byte[] tmp = new byte[plainBytes.length - 1];
-            System.arraycopy(plainBytes, 1, tmp, 0, tmp.length);
-            plainBytes = tmp;
+        ByteArrayOutputStream decryptedStream = new ByteArrayOutputStream();
+
+        byte[] cipherBlock = new byte[cipherBlockSize];
+
+        while (bis.read(cipherBlock) == cipherBlockSize) {
+
+            BigInteger c = new BigInteger(1, cipherBlock);
+            BigInteger m = c.modPow(d, n);
+
+            byte[] plainBlock = m.toByteArray();
+
+            if (plainBlock[0] == 0) {
+                byte[] tmp = new byte[plainBlock.length - 1];
+                System.arraycopy(plainBlock, 1, tmp, 0, tmp.length);
+                plainBlock = tmp;
+            }
+
+            decryptedStream.write(plainBlock);
         }
+
+        byte[] finalData = decryptedStream.toByteArray();
+
+        // Recortar al tamaño original exacto
+        byte[] trimmed = new byte[originalSize];
+        System.arraycopy(finalData, 0, trimmed, 0, originalSize);
 
         String extension = encryptedFile.substring(encryptedFile.lastIndexOf("."));
         String baseName = encryptedFile.substring(0, encryptedFile.lastIndexOf("."));
 
-        Files.write(new File(baseName + "_dec" + extension).toPath(), plainBytes);
+        Files.write(new File(baseName + "_dec" + extension).toPath(), trimmed);
 
         System.out.println("Archivo descifrado correctamente.");
 
     }
 
-
-     public static void main(String[] args) {
-
-        Scanner scanner = new Scanner(System.in);
-
-        try {
-
-            while (true) {
-
-                System.out.println("\n===== RSA Schoolbook File Processor =====");
-                System.out.println("1. Generar llaves");
-                System.out.println("2. Cifrar archivo");
-                System.out.println("3. Descifrar archivo");
-                System.out.println("4. Salir");
-                System.out.print("Seleccione una opción: ");
-
-                String option = scanner.nextLine();
-
-                switch (option) {
-
-                    case "1":
-                        RSA.generateKeys();
-                        break;
-
-                    case "2":
-                        System.out.print("Ingrese el archivo de clave pública (.key): ");
-                        String pubKey = scanner.nextLine();
-
-                        System.out.print("Ingrese el archivo a cifrar (.txt o .bmp): ");
-                        String inputFile = scanner.nextLine();
-
-                        RSA.encryptFile(pubKey, inputFile);
-                        break;
-
-                    case "3":
-                        System.out.print("Ingrese el archivo de clave privada (.key): ");
-                        String privKey = scanner.nextLine();
-
-                        System.out.print("Ingrese el archivo cifrado (_enc.txt o _enc.bmp): ");
-                        String encryptedFile = scanner.nextLine();
-
-                        RSA.decryptFile(privKey, encryptedFile);
-                        break;
-
-                    case "4":
-                        System.out.println("Saliendo...");
-                        scanner.close();
-                        return;
-
-                    default:
-                        System.out.println("Opción inválida.");
-                }
-            }
-
-        } catch (Exception e) {
-            System.out.println("Error: " + e.getMessage());
-        }
+    private static byte[] toFixedSize(byte[] input, int size) {
+        byte[] result = new byte[size];
+        int start = size - input.length;
+        System.arraycopy(input, 0, result, start, input.length);
+        return result;
     }
 
 }
